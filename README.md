@@ -43,7 +43,7 @@ uireview base save --project myapp --app path/to/App.app --repo path/to/checkout
 # 2. task end: replay one recipe on base and current build
 uireview capture --project myapp --udid <sim> --bundle com.example.app \
   --app path/to/App.app --recipe review.sh --rotate 270 --title "Product detail layout"
-#    → prints rN and the notes.json path
+#    → prints rN, the notes.json path, and each card's status
 
 # 3. fill ~/.local/state/ui-review/work/rN/notes.json (text only), then
 uireview publish rN          # validates, builds webp + ROI crops, prints the URL (exit 1 if the site is unreachable)
@@ -53,6 +53,8 @@ uireview verdict rN
 ```
 
 `capture` refuses to run when the project has no saved base, so a forgotten base fails instead of quietly dropping the before side. `--no-base` asks for a screens run on purpose: the recipe runs on the current build only. `--round-of rM` marks the new run as a rework of `rM`, which then counts as decided.
+
+In a compare run, `capture` ends with one line per card giving the status `publish` will assign. A `CHANGED` line also names the box where the pixels differ, in points, from the same `magick compare -fuzz 1%` mask (`C01 inviter-row: CHANGED, pixels differ in x 12–390 pt, y 393–408 pt`), which is the region the card's `what` should describe.
 
 Screens run, shot while driving the simulator:
 

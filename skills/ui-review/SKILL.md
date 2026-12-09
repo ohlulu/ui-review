@@ -35,7 +35,7 @@ If the project documents its own review adapter (its `AGENTS.md` or verify skill
 2. **Write a recipe** — a bash script that launches the app with fixed launch arguments, navigates, and calls `uireview shot <slug> --label "Title"` per card. Rules below.
 3. **Task end, after the final build:**
    `uireview capture --project <p> --udid <sim> --bundle <id> --app <path/App.app> --recipe <script> --rotate <deg> --title "<change>"`
-   It installs base, runs the recipe, installs the current build, runs it again, and prints `rN` plus the `notes.json` path. Read its warnings before going on.
+   It installs base, runs the recipe, installs the current build, runs it again, and prints `rN` plus the `notes.json` path. Read its warnings before going on. It ends with one line per card and the status `publish` will give it; a `CHANGED` line names where the pixels differ (`x 12–390 pt, y 393–408 pt`). Start `what` from that region instead of diffing the PNGs yourself.
 4. Fill notes and publish (below).
 
 ## Screens workflow

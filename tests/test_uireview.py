@@ -281,6 +281,25 @@ class Publish(Base):
         self.assertFalse((ur.sub("runs") / "r1").exists())
 
 
+@unittest.skipUnless(HAS_MAGICK, "needs ImageMagick (magick)")
+class CardReport(Base):
+    def test_changed_cards_name_the_differing_region_in_points(self) -> None:
+        folder = ur.work("r1")
+        shots = []
+        for name, after in (("home", ["-fill", "gray", "-draw", "rectangle 20,10 59,39"]), ("menu", [])):
+            for side in ("before", "after"):
+                out = folder / "shots" / side / f"{name}.png"
+                out.parent.mkdir(parents=True, exist_ok=True)
+                ur.magick("-size", "200x100", "xc:white", *(after if side == "after" else []), str(out))
+                ax = out.with_suffix(".ax.json")
+                ur.write_json(ax, {"data": {"screen": {"width": 100, "height": 50}}})
+                shots.append({"name": name, "side": side, "file": str(out.relative_to(folder)),
+                              "ax": str(ax.relative_to(folder))})
+        capture = {"run": "r1", "title": "t", "base": {"id": "b1"}, "shots": shots}
+        self.assertEqual(ur.card_report(capture), ["C01 home: CHANGED, pixels differ in x 10–30 pt, y 5–20 pt",
+                                                   "C02 menu: UNCHANGED"])
+
+
 class CaptureNeedsABase(Base):
     def test_missing_base_fails_unless_after_only_is_asked_for(self) -> None:
         recipe = self.root / "recipe.sh"

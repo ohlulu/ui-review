@@ -310,6 +310,9 @@ def cmd_capture(args: argparse.Namespace) -> None:
             print(f"⚠️  clip {clip['side']}/{clip['name']}: {clip['error']}")
     if capture["identical_builds"]:
         print("note: base and after are the same build (A/A); every card should come out UNCHANGED")
+    if run_mode(capture) == "compare":
+        for line in card_report(capture):
+            print(f"  {line}")
 
 
 def cmd_start(args: argparse.Namespace) -> None:
@@ -689,6 +692,58 @@ def card_status(capture: dict, name: str, shots: dict) -> str:
     return "UNCHANGED" if done.returncode == 0 else "CHANGED"
 
 
+def card_statuses(capture: dict) -> dict[str, str]:
+    shots = {(s["side"], s["name"]): s for s in capture["shots"]}
+    statuses = {name: card_status(capture, name, shots) for name in card_names(capture)}
+    for clip in capture.get("clips", []):
+        if statuses.get(clip["name"]) == "UNCHANGED":
+            statuses[clip["name"]] = "MOTION"
+    return statuses
+
+
+def point_scale(width_px: int, ax: dict) -> float:
+    screen = (ax.get("data") or {}).get("screen") or {}
+    return width_px / screen["width"] if screen.get("width") else 2.0
+
+
+def diff_box(before: Path, after: Path) -> Optional[tuple[int, int, int, int]]:
+    """Pixel box (x, y, w, h) of where after differs from before, under the fuzz that decides UNCHANGED."""
+    with tempfile.TemporaryDirectory() as tmp:
+        mask = Path(tmp) / "mask.png"
+        done = run(["magick", "compare", "-metric", "AE", "-fuzz", "1%", str(before), str(after), "-compose", "src",
+                    "-highlight-color", "white", "-lowlight-color", "black", str(mask)])
+        if done.returncode != 1 or not mask.exists():
+            return None
+        box = re.match(r"(\d+)x(\d+)\+(\d+)\+(\d+)", run(["magick", str(mask), "-format", "%@", "info:"]).stdout)
+    if not box:
+        return None
+    w, h, x, y = (int(v) for v in box.groups())
+    return (x, y, w, h) if w and h else None
+
+
+def card_report(capture: dict) -> list[str]:
+    """One line per card: its status, and for CHANGED where the pixels differ, so `what` can name the region."""
+    folder = work(capture["run"])
+    shots = {(s["side"], s["name"]): s for s in capture["shots"]}
+    statuses = card_statuses(capture)
+    lines = []
+    for card in skeleton(capture)["cards"]:
+        name, status = card["name"], statuses[card["name"]]
+        line = f"{card['id']} {name}: {status}"
+        if status == "CHANGED":
+            before, after = shots[("before", name)], shots[("after", name)]
+            box = diff_box(folder / before["file"], folder / after["file"])
+            if box:
+                ax = read_json(folder / after["ax"], {}) if after.get("ax") else {}
+                s = point_scale(image_size(folder / after["file"])[0], ax)
+                x, y, w, h = box
+                line += f", pixels differ in x {x / s:.0f}–{(x + w) / s:.0f} pt, y {y / s:.0f}–{(y + h) / s:.0f} pt"
+            else:
+                line += " (magick compare gave no pixel box)"
+        lines.append(line)
+    return lines
+
+
 def cmd_publish(args: argparse.Namespace) -> None:
     capture = load_capture(args.run)
     folder = work(args.run)
@@ -705,10 +760,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
             raise Fail(f"clip {clip['name']} has no `uireview shot {clip['name']}`; every clip belongs to a card")
         if clip["file"] and sha256_file(folder / clip["file"]) != clip["sha256"]:
             raise Fail(f"{clip['file']} changed after capture; re-run the capture instead of editing clips")
-    statuses = {name: card_status(capture, name, shots) for name in names}
-    for clip in capture.get("clips", []):
-        if statuses[clip["name"]] == "UNCHANGED":
-            statuses[clip["name"]] = "MOTION"
+    statuses = card_statuses(capture)
     errors = validate_notes(notes, capture, statuses)
     if errors:
         raise Fail("notes.json is not publishable:\n  " + "\n  ".join(errors))
@@ -737,8 +789,7 @@ def cmd_publish(args: argparse.Namespace) -> None:
         for index, roi in enumerate(card.get("roi", []), 1):
             rects, scale, bound = [], None, None
             for side, (src, ax, w, h) in axes.items():
-                screen = (ax.get("data") or {}).get("screen") or {}
-                scale = w / screen["width"] if screen.get("width") else 2.0
+                scale = point_scale(w, ax)
                 bound = (w / scale, h / scale)
                 frame = tuple(roi["rect"]) if "rect" in roi else ax_frame(ax, roi["id"], roi.get("nth", 0))
                 if frame:
