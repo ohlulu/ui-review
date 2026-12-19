@@ -42,7 +42,7 @@ uireview base save --project myapp --app path/to/App.app --repo path/to/checkout
 
 # 2. task end: replay one recipe on base and current build
 uireview capture --project myapp --udid <sim> --bundle com.example.app \
-  --app path/to/App.app --recipe review.sh --rotate 270 --title "Product detail layout"
+  --app path/to/App.app --recipe review.sh --title "Product detail layout"
 #    → prints rN, the notes.json path, and each card's status
 
 # 3. fill ~/.local/state/ui-review/work/rN/notes.json (text only), then
@@ -60,7 +60,7 @@ Screens run, shot while driving the simulator:
 
 ```sh
 # the app is already built, installed and launched the way the project launches it
-uireview start --project myapp --udid <sim> --bundle com.example.app --rotate 270 --title "Show filter prototype"
+uireview start --project myapp --udid <sim> --bundle com.example.app --title "Show filter prototype"
 #    → prints rN; the installed build's hash is the run's build
 uireview shot filter-menu --run rN --label "Sort menu with the Show section"   # after driving to that state
 uireview shot filter-on --run rN --label "Not for sale selected"
@@ -78,7 +78,7 @@ A recipe is a bash script `capture` runs once per side, with these variables set
 
 - Wait for an accessibility id that exists only on the target screen before each `shot`. Waiting for a sidebar item that is always present lets the recipe shoot the same screen four times; `capture` warns when two cards on one side are pixel-identical.
 - `sim-use` assumes landscape-right when it cannot read the orientation, so rotate the simulator first (`sim-use ios rotate landscape-right --device <udid>`) or taps land in the wrong place.
-- A landscape-right iPad screenshot comes out portrait; pass `--rotate 270`.
+- Xcode 27.2 `simctl` writes a landscape interface upright, so no `--rotate` is needed. Older `simctl` wrote the portrait framebuffer with the UI turned inside it; `--rotate 270` (landscape-right) turns it upright. `--rotate` applies only to a portrait frame, so an upright landscape frame is never turned onto its side.
 - Never reinstall or rebuild the app inside a recipe (no `make run`, no `simctl install`): `shot` and `clip` check that the installed app's hash is that side's build and refuse otherwise; `capture` installs each side itself.
 - `capture` sets the status bar to 09:41 and clears it afterwards, and reinstalls the after build if a recipe dies mid-way (verifying its hash).
 
@@ -98,7 +98,7 @@ uireview shot menu-open --label "Menu open"     # every clip belongs to a card w
 3. Runs the command (`--timeout`, default 20 s), then keeps recording `--settle` seconds (default 1).
 4. Sends SIGINT and waits 10 s; sends SIGINT again; only then SIGKILL. A killed recorder marks the clip `needs_reboot` and fails only that card's video — reboot the simulator before recording again.
 5. Does the same stop sequence when the wrapper itself gets SIGTERM / SIGHUP (exit 130).
-6. Re-encodes at 1× speed: CFR 60, 1280 wide, h264 CRF 24, faststart, no audio, rotated like the screenshots. The raw recording is not kept.
+6. Re-encodes at 1× speed: CFR 60, 1280 wide, h264 CRF 24, faststart, no audio, rotated like the screenshots (judged by the size a player shows, after the recording's rotation matrix). The raw recording is not kept.
 
 `clip` exits with the command's exit code, so `set -e` recipes stop when the action fails. `publish` stacks before above after into one mp4, padding the shorter side with its last frame; the site plays it inline with 1× / 0.5× / 0.25×. Both sides start recording at the same point in the recipe, but the app's reaction time can differ by a few hundred milliseconds between builds.
 

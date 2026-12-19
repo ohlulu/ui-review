@@ -34,7 +34,7 @@ If the project documents its own review adapter (its `AGENTS.md` or verify skill
    `uireview base save --project <p> --app <path/App.app> --repo <checkout>`
 2. **Write a recipe** — a bash script that launches the app with fixed launch arguments, navigates, and calls `uireview shot <slug> --label "Title"` per card. Rules below.
 3. **Task end, after the final build:**
-   `uireview capture --project <p> --udid <sim> --bundle <id> --app <path/App.app> --recipe <script> --rotate <deg> --title "<change>"`
+   `uireview capture --project <p> --udid <sim> --bundle <id> --app <path/App.app> --recipe <script> --title "<change>"`
    It installs base, runs the recipe, installs the current build, runs it again, and prints `rN` plus the `notes.json` path. Read its warnings before going on. It ends with one line per card and the status `publish` will give it; a `CHANGED` line names where the pixels differ (`x 12–390 pt, y 393–408 pt`). Start `what` from that region instead of diffing the PNGs yourself.
 4. Fill notes and publish (below).
 
@@ -43,7 +43,7 @@ If the project documents its own review adapter (its `AGENTS.md` or verify skill
 Either replay a recipe on the current build only — `uireview capture … --no-base` — or shoot while you drive:
 
 1. Build, install, and launch the app the way the project's verify skill says, then open the run:
-   `uireview start --project <p> --udid <sim> --bundle <id> --rotate <deg> --title "<what to judge>"`
+   `uireview start --project <p> --udid <sim> --bundle <id> --title "<what to judge>"`
    It records the installed build's hash and prints `rN`.
 2. Drive the simulator to each state and take it: `uireview shot <slug> --run rN --label "Title"`, one card per state. Each shot appends a card to `notes.json`. For motion, record a clip first (see Recordings).
 3. Rebuilding or reinstalling the app mid-run makes every later `shot` refuse; open a new run with `start` for the new build.
@@ -64,7 +64,7 @@ Either replay a recipe on the current build only — `uireview capture … --no-
 
 - Never reinstall or rebuild the app inside a recipe (`make run`, `simctl install`, a launch helper that builds): `shot` and `clip` refuse when the installed app is not that side's build.
 - Before each `shot`, wait for an accessibility id that exists only on the target screen. A sidebar item is present on every screen, so waiting on it shoots the same screen again; `shot` warns when a screenshot is pixel-identical to an earlier one on the same side — treat that as a broken recipe (or, in a screens run, a state you did not reach).
-- Rotate an iPad simulator to landscape-right first (`sim-use ios rotate landscape-right --device <udid>`): `sim-use` assumes landscape-right when it cannot read the orientation, so any other orientation sends taps to the wrong place. Landscape-right screenshots come out portrait; pass `--rotate 270`.
+- Rotate an iPad simulator to landscape-right first (`sim-use ios rotate landscape-right --device <udid>`): `sim-use` assumes landscape-right when it cannot read the orientation, so any other orientation sends taps to the wrong place. On Xcode 27.2 the screenshots already come out upright: pass no `--rotate`. Only an older `simctl` that writes a portrait frame needs `--rotate 270`; `uireview` never turns a landscape frame.
 - Seed data through launch arguments so both builds start from identical fixtures; a pair whose fixtures differ (stock untracked vs 34 in stock) shows differences the change did not make.
 - `set -euo pipefail`; the recipe's environment carries `UIREVIEW_UDID` and `UIREVIEW_BUNDLE`.
 

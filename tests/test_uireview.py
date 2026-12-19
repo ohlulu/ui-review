@@ -323,7 +323,7 @@ class Interactive(Base):
 
     def setUp(self) -> None:
         super().setUp()
-        self.installed, self.color = "h1", "white"
+        self.installed, self.color, self.size = "h1", "white", "200x100"
         real_run = ur.run
 
         def offline(cmd: list[str], **kw):  # simulator, git and tailscale are not part of these tests
@@ -334,7 +334,7 @@ class Interactive(Base):
         patches = [unittest.mock.patch.object(ur, "installed_app", lambda udid, bundle: Path("/fake.app")),
                    unittest.mock.patch.object(ur, "hash_tree", lambda path: self.installed),
                    unittest.mock.patch.object(ur, "screenshot", lambda udid, out: ur.magick(
-                       "-size", "200x100", f"xc:{self.color}", str(out))),
+                       "-size", self.size, f"xc:{self.color}", str(out))),
                    unittest.mock.patch.object(ur, "run", offline),
                    unittest.mock.patch.object(ur, "site_checks", return_value=[])]
         for p in patches:
@@ -380,6 +380,15 @@ class Interactive(Base):
         manifest = ur.read_json(ur.sub("runs") / "r1" / "manifest.json")
         self.assertEqual((manifest["mode"], [c["status"] for c in manifest["cards"]]), ("screens", ["SCREEN", "SCREEN"]))
         self.assertEqual(["before" in c for c in manifest["cards"]], [False, False])
+
+    def test_rotate_turns_only_a_portrait_framebuffer(self) -> None:
+        code, _ = self.cli("start", "--project", "demo", "--udid", "U", "--bundle", "com.demo", "--title", "T", "--rotate", "270")
+        self.assertEqual(code, 0)
+        self.shoot("upright")
+        self.size, self.color = "100x200", "gray"
+        self.shoot("framebuffer")
+        sizes = [ur.image_size(ur.work("r1") / s["file"]) for s in ur.load_capture("r1")["shots"]]
+        self.assertEqual(sizes, [(200, 100), (200, 100)])
 
     def test_identical_screens_warn(self) -> None:
         self.start()
@@ -518,6 +527,19 @@ class Clip(Base):
         size = ur.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0",
                        str(ur.sub("runs") / "r1" / card["video"]["src"])]).stdout.strip()
         self.assertEqual(size, "1280,1600")
+
+    def test_rotate_leaves_an_upright_recording_alone(self) -> None:
+        capture = ur.load_capture("r1")
+        capture["rotate"] = 270
+        ur.write_json(ur.work("r1") / "capture.json", capture)
+        self.assertEqual(self.clip("after", "ok"), 0)
+        self.assertEqual(ur.video_size(ur.work("r1") / ur.load_capture("r1")["clips"][0]["file"]), (1280, 800))
+
+    def test_video_size_follows_the_rotation_matrix(self) -> None:
+        folder = Path(self.tmp.name)
+        ur.ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x200:rate=30:duration=1", "-pix_fmt", "yuv420p", str(folder / "a.mp4"))
+        ur.ffmpeg("-display_rotation", "90", "-i", str(folder / "a.mp4"), "-c", "copy", str(folder / "b.mp4"))
+        self.assertEqual((ur.video_size(folder / "a.mp4"), ur.video_size(folder / "b.mp4")), ((320, 200), (200, 320)))
 
     def test_hung_recorder_fails_only_that_video(self) -> None:
         self.clip("before", "ok")

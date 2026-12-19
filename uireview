@@ -391,6 +391,11 @@ def shooting_context(args: argparse.Namespace, verb: str) -> tuple[str, str, str
     return run_id, side, udid
 
 
+def is_framebuffer(width: int, height: int) -> bool:
+    """Older simctl wrote the portrait framebuffer, Xcode 27.2 writes a landscape interface upright; only the first needs `--rotate`."""
+    return height > width
+
+
 def cmd_shot(args: argparse.Namespace) -> None:
     run_id, side, udid = shooting_context(args, "shot")
     if not SLUG.match(args.name):
@@ -416,10 +421,8 @@ def cmd_shot(args: argparse.Namespace) -> None:
             previous = frame
             time.sleep(args.interval)
         source = frame
-        if capture.get("rotate"):
-            rotated = run(["magick", str(source), "-rotate", str(capture["rotate"]), str(out)])
-            if rotated.returncode:
-                raise Fail(f"rotate failed: {rotated.stderr.strip()}")
+        if capture.get("rotate") and is_framebuffer(*image_size(source)):
+            magick(str(source), "-rotate", str(capture["rotate"]), str(out))
         else:
             shutil.copy2(source, out)
     ax = run(["sim-use", "describe-ui", "--device", udid, "--json", "--no-raw"])
@@ -499,6 +502,17 @@ def stop_recorder(proc: subprocess.Popen) -> bool:
     return False
 
 
+def video_size(path: Path) -> tuple[int, int]:
+    """Width and height as players show them: simctl may store a portrait stream with a rotation matrix."""
+    probe = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                 "stream=width,height:stream_side_data=rotation", "-of", "json", str(path)])
+    if probe.returncode:
+        raise Fail(f"ffprobe failed: {probe.stderr.strip()}")
+    stream = json.loads(probe.stdout)["streams"][0]
+    turned = any(abs(int(d.get("rotation", 0))) % 180 == 90 for d in stream.get("side_data_list", []))
+    return (stream["height"], stream["width"]) if turned else (stream["width"], stream["height"])
+
+
 def video_duration(path: Path) -> Optional[float]:
     probe = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "format=duration",
                  "-of", "default=nw=1:nk=1", str(path)])
@@ -575,7 +589,7 @@ def cmd_clip(args: argparse.Namespace) -> None:
             for sig, handler in previous.items():
                 signal.signal(sig, handler)
         if raw.exists() and video_duration(raw) is not None and not record["needs_reboot"]:
-            rotate = ROTATE_FILTER[int(capture.get("rotate") or 0)]
+            rotate = ROTATE_FILTER[int(capture.get("rotate") or 0)] if is_framebuffer(*video_size(raw)) else ""
             ffmpeg("-i", str(raw), "-vf", f"{rotate}fps=60,scale=1280:-2", *H264, str(out))
             record.update(file=str(out.relative_to(work(run_id))), sha256=sha256_file(out), duration=video_duration(out))
         elif not record["error"]:
@@ -1317,7 +1331,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     p.add_argument("--cwd", help="working directory for the recipe (default: current)")
     p.add_argument("--base", help="base id (default: the latest for --project)")
     p.add_argument("--no-base", action="store_true", help="after-only screens run: each card is judged on its own")
-    p.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270), help="clockwise rotation for raw screenshots")
+    p.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270), help="clockwise rotation for a portrait raw frame (simctl before Xcode 27.2); a landscape frame is kept as is")
     p.add_argument("--round-of", help="earlier run this one supersedes (a rework round)")
     p.add_argument("--timeout", type=int, default=900, help="seconds per side")
     p.set_defaults(func=cmd_capture)
@@ -1328,7 +1342,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     p.add_argument("--bundle", required=True, help="bundle id of the installed app; its build is the run's build")
     p.add_argument("--title", required=True)
     p.add_argument("--repo", help="git checkout of the installed build")
-    p.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270), help="clockwise rotation for raw screenshots")
+    p.add_argument("--rotate", type=int, default=0, choices=(0, 90, 180, 270), help="clockwise rotation for a portrait raw frame (simctl before Xcode 27.2); a landscape frame is kept as is")
     p.add_argument("--round-of", help="earlier run this one supersedes (a rework round)")
     p.set_defaults(func=cmd_start)
 
