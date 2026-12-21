@@ -124,6 +124,64 @@ function seg(labels, active, onpick) {
   return el;
 }
 
+// ---------- marks ----------
+
+// Marks sit over the untouched screenshot and never touch its pixels; one switch shows or hides them page-wide.
+let marksOn = true;
+
+function marksToggle() {
+  const el = h("button", { type: "button", class: "marks-toggle button-sm", onclick: () => setMarks(!marksOn) });
+  paintToggle(el);
+  return el;
+}
+
+function paintToggle(el) {
+  el.textContent = marksOn ? "隱藏標註" : "顯示標註";
+}
+
+function setMarks(on) {
+  marksOn = on;
+  document.documentElement.classList.toggle("marks-off", !on);
+  document.querySelectorAll(".marks-toggle").forEach(paintToggle);
+}
+
+function hasMarks(shots) {
+  return shots.some(shot => shot && shot.marks && shot.marks.length);
+}
+
+// Points → percent of the screenshot, so the marks scale with whatever size the image is drawn at.
+function overlay(shot) {
+  if (!hasMarks([shot]) || !shot.pt) return null;
+  const [W, H] = shot.pt;
+  const pct = (v, total) => `${(100 * v) / total}%`;
+  const classes = (...names) => names.filter(Boolean).join(" ");
+  return h("div", { class: "marks", "aria-hidden": "true" }, shot.marks.map(m => {
+    if (m.kind === "box") {
+      return h("div", {
+        class: classes("mark-box", m.agent && "agent", m.y < H * 0.06 && "label-below", m.x > W * 0.55 && "label-end"),
+        style: `left:${pct(m.x, W)};top:${pct(m.y, H)};width:${pct(m.w, W)};height:${pct(m.h, H)}`,
+      }, m.label && h("span", { class: "mark-label caption-3" }, m.label));
+    }
+    const start = Math.min(m.from, m.to);
+    const length = Math.abs(m.to - m.from);
+    const x = m.axis === "x";
+    return h("div", {
+      class: classes("mark-gap", m.axis, m.agent && "agent", x && m.at > H * 0.9 && "flip"),
+      style: x ? `left:${pct(start, W)};width:${pct(length, W)};top:${pct(m.at, H)}`
+        : `top:${pct(start, H)};height:${pct(length, H)};left:${pct(m.at, W)}`,
+    }, h("span", { class: "mark-label caption-3" }, [m.label, `${m.pt} pt`].filter(Boolean).join(" ")));
+  }));
+}
+
+function marksLegend(shots) {
+  const marks = shots.flatMap(shot => (shot && shot.marks) || []);
+  const agent = marks.some(m => m.agent);
+  const measured = marks.some(m => !m.agent);
+  const text = agent && measured ? "實線是工具從畫面元素量到的位置，虛線是 agent 指定的位置"
+    : agent ? "虛線是 agent 指定的位置，工具沒有量過" : "標註位置是工具從畫面元素量到的";
+  return h("p", { class: "marks-legend caption-5" }, text);
+}
+
 // ---------- list ----------
 
 let projectFilter = null;
@@ -546,27 +604,31 @@ function compare(card, src, screens) {
   const size = card[sides[0]];
   const box = h("div", { class: "shot loading", style: size.w && size.h ? `aspect-ratio:${size.w}/${size.h};--ratio:${size.w / size.h}` : null });
   const done = () => box.classList.remove("loading");
-  // Both sides stay stacked in the DOM so the swap never waits for a decode.
-  const images = sides.map((side, i) => {
-    const img = shotImage(card, side, src, done);
-    if (i > 0) img.classList.add("off");
-    return img;
+  // Both sides stay stacked in the DOM so the swap never waits for a decode; each side's marks travel with it.
+  const layers = sides.map((side, i) => {
+    const layer = kids([shotImage(card, side, src, done), overlay(card[side])]);
+    if (i > 0) layer.forEach(el => el.classList.add("off"));
+    return layer;
   });
-  box.append(...images);
+  box.append(...layers.flat());
   const title = `${card.id} · ${card.label || card.name}`;
-  const zoomSides = sides.map(side => ({ label: side === "before" ? "Before" : "After", src: src(card[side].img) }));
+  const zoomSides = sides.map(side => ({
+    label: side === "before" ? "Before" : "After", src: src(card[side].img), marks: card[side].marks, pt: card[side].pt,
+  }));
+  const marked = hasMarks(sides.map(side => card[side]));
+  const legend = marked && marksLegend(sides.map(side => card[side]));
   if (sides.length === 1) {
     const only = !screens && (sides[0] === "after" ? "只有 After" : "只有 Before");
     if (only) box.append(h("span", { class: "side-tag caption-3" }, only));
     zoomable(box, { title, sides: zoomSides, at: () => 0, pick: () => {}, note: only });
-    return h("div", { class: "compare" }, box);
+    return h("div", { class: "compare" }, marked && h("div", { class: "shot-bar" }, marksToggle()), box, legend);
   }
   let showing = 0;
-  const pick = i => { showing = i; images.forEach((img, j) => img.classList.toggle("off", i !== j)); };
+  const pick = i => { showing = i; layers.forEach((layer, j) => layer.forEach(el => el.classList.toggle("off", i !== j))); };
   const control = seg(["Before", "After"], 0, pick);
   // The viewer's swap carries back here, so closing it leaves the inline shot on the side last looked at.
   zoomable(box, { title, sides: zoomSides, at: () => showing, pick: i => { pick(i); control.select(i); } });
-  return h("div", { class: "compare" }, control, box);
+  return h("div", { class: "compare" }, h("div", { class: "shot-bar" }, control, marked && marksToggle()), box, legend);
 }
 
 function video(card, src, screens) {
@@ -610,7 +672,7 @@ function techDetails(manifest) {
 
 // ---------- viewer ----------
 
-// item: { title, sides: [{ label, src }], at() → side shown when opened, pick(i) → mirror a swap inline, note? }.
+// item: { title, sides: [{ label, src, marks?, pt? }], at() → side shown when opened, pick(i) → mirror a swap inline, note? }.
 function zoomable(el, item) {
   el.zoom = item;
   el.classList.add("zoomable");
@@ -640,6 +702,7 @@ function buildViewer() {
   const count = h("span", { class: "viewer-count caption-4" });
   const title = h("span", { class: "viewer-title title-4" });
   const original = h("a", { class: "viewer-open button-sm", target: "_blank", rel: "noopener" }, "原圖");
+  const marksControl = marksToggle();
   const frame = h("div", { class: "viewer-frame" });
   const control = seg(["Before", "After"], 0, i => pick(i));
   const note = h("span", { class: "viewer-note caption-4" });
@@ -664,7 +727,7 @@ function buildViewer() {
       if (el && el.isConnected) el.focus();
     },
   },
-    h("div", { class: "viewer-bar" }, count, title, original,
+    h("div", { class: "viewer-bar" }, count, title, marksControl, original,
       h("button", { type: "button", class: "icon-btn", "aria-label": "關閉", onclick: () => dialog.close() }, icon("x"))),
     h("div", { class: "viewer-stage" }, frame),
     h("div", { class: "viewer-foot" }, prev, h("div", { class: "viewer-mid" }, control, note), next));
@@ -676,8 +739,11 @@ function buildViewer() {
     item = gallery[index].zoom;
     showing = item.at();
     // Both sides stay stacked so the swap never waits for a decode, same as the inline shot.
-    images = item.sides.map((side, j) => h("img", { src: side.src, alt: `${item.title} ${side.label}`, class: j === showing ? null : "off" }));
+    // Each image sits in a box its own size, so its marks line up with it at any scale.
+    images = item.sides.map((side, j) => h("div", { class: `viewer-pic${j === showing ? "" : " off"}` },
+      h("img", { src: side.src, alt: `${item.title} ${side.label}` }), overlay(side)));
     frame.replaceChildren(...images);
+    marksControl.hidden = !hasMarks(item.sides);
     count.textContent = `${index + 1} / ${gallery.length}`;
     title.textContent = item.title;
     prev.hidden = next.hidden = gallery.length < 2;

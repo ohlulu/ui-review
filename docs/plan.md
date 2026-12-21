@@ -12,6 +12,8 @@ read_when:
 
 2026-11 增補：screens 模式與互動 run（`uireview start` + `shot --run`），manifest 升到 schema 2，見 §13。
 
+2026-12 增補：卡片標註（`marks`），由網頁疊在原始截圖上，見 §14。
+
 v0 結果：通過，維持單一 Python server，不改 nginx（§8 翻盤條件關閉）。依據：owner 在 air 上用網頁驗證播放、切換、裁決都沒問題；iOS Safari（simulator）實測影片可以 inline 播放，Range 回 206；從 iPhone 送出的裁決 POST 全部 200。Chromium 系瀏覽器開了 Secure DNS 時解析不到 tailnet 名稱，在 air 本機改用 `http://127.0.0.1:8788/`。
 依據：兩輪 consultant（A / B）、air 上的實測 probe、另一個 iOS 專案既有的 nightly 報告與錄影實作。
 
@@ -204,3 +206,21 @@ v1b — 錄影
 manifest 格式變了（`mode`、`SCREEN`、拿掉 `NO BASELINE`），`SCHEMA` 升到 2；改版時 air 上的 4 個 run 都已裁決，顯示「不支援」直到保留期清掉。
 
 App 專案端：Gate 1 的狀態截圖改用 screens run 發佈；完成報告裡要你判斷的畫面改給卡片連結，不再引用截圖檔名。Gate 2 的 fidelity 對照需要 Gate 1 截圖留得比 run 的保留期久，所以 Gate 1 run 發佈後把 PNG 複製到 `.logs/gate1/<feature>/`。
+
+## 14. 標註：說明疊在截圖上，不改截圖（2026-12 增補）
+
+起因：owner 手上有一張自己加了說明的對照圖（LANG-14038 badge 三種圖片比例）。紅框是 `imagesPagerView` 的範圍，綠色虛線是 aspectFit 後圖片實際畫出來的範圍，再加上「圖示離圖片右緣 56pt」這類距離。這些用 `what` 文字很難講清楚，`roi` 也只能做 1:1 裁切。可是 `publish` 會拒收改過的截圖，這張圖放不進 run。
+
+問題不在「截圖不能改」，而是說明和證據混在同一張檔案裡，看的人分不出哪些線是 app 畫的、哪些是 agent 畫的。所以把兩者拆開：
+- 截圖照舊只由 `shot` 產生，`publish` 照舊比對 sha256。
+- `notes.json` 每張卡多一個 `marks`，內容是結構化資料：框（`id` 或 `rect`）和距離（兩個框的同軸邊）。agent 仍然只寫文字和座標，不畫圖。
+- `publish` 在每一側各自解析：`id` 從該側的 accessibility tree 取 frame，所以 before / after 各畫自己的實際位置；距離由工具計算，agent 的 label 不放數字。
+- 網頁用 HTML 疊在截圖上，比例跟著圖片縮放，一個開關隱藏全頁標註，關掉就是原始證據。
+- 來源分兩種畫法：工具從 accessibility tree 量到的畫實線，agent 給的 `rect` 畫虛線，圖下面一行說明。agent 量錯的風險還在，但看得出來。
+
+取捨：
+- 考慮過讓 agent 附一張自己標好的說明圖，標成「非證據」。實作最省，但 agent 畫錯或量錯時，owner 從圖上看不出來；這正是 §9「假可比比畫錯更危險」要擋的事。
+- 考慮過由工具用 ImageMagick 把標註燒進另一張 webp。這樣 viewer 不用改，但中文字要找字型，而且文字會跟圖一起縮小，在手機上會小到看不清。
+- 每張卡最多 8 個標註、label 最多 40 字，避免把截圖蓋滿。
+
+manifest 只是每側多了 `pt` 和 `marks` 兩個選填欄位。沒有這兩個欄位的 manifest 照樣能顯示，只是沒有標註，所以 `SCHEMA` 維持 2。如果改成 3，現在還在待裁決的 run 會變成「不支援」。

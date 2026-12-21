@@ -115,6 +115,23 @@ class ValidateNotes(unittest.TestCase):
             with self.subTest(roi=roi):
                 self.assertEqual(ur.validate_notes(notes, self.capture, statuses) == [], ok)
 
+    def test_marks_shape(self) -> None:
+        statuses = {"home": "UNCHANGED", "detail": "UNCHANGED"}
+        icon, frame = {"id": "feed.icon", "label": "圖示"}, {"rect": [0, 0, 10, 10]}
+        for marks, ok in (([icon, frame, {"from": [1, "right"], "to": [0, "left"], "label": "間距"}], True),
+                          ([frame, {"from": [0, "left"], "to": [0, "right"]}], True),
+                          ([icon, frame, {"from": [1, "right"], "to": [0, "top"]}], False),
+                          ([{"from": [1, "top"], "to": [2, "top"]}, icon, frame], False),
+                          ([icon, {"from": [0, "left"], "to": [1, "left"]}, frame], False),
+                          ([icon, frame, {"from": [0, "middle"], "to": [1, "left"]}], False),
+                          ([icon, frame, {"from": [0, "left"], "to": [1, "left"], "path": "/x"}], False),
+                          ([{"id": "a", "nth": -1}], False), ([{"id": "a", "label": "x" * 41}], False),
+                          ([frame] * 9, False), ({"id": "a"}, False)):
+            notes = self.notes()
+            notes["cards"][0]["marks"] = marks
+            with self.subTest(marks=marks):
+                self.assertEqual(ur.validate_notes(notes, self.capture, statuses) == [], ok)
+
     def test_text_fields_must_be_strings(self) -> None:
         notes = self.notes()
         notes["cards"][0]["what"] = None
@@ -271,6 +288,36 @@ class Publish(Base):
     def test_changed_card_without_caption_is_rejected(self) -> None:
         self.make_capture(identical=False)
         with self.assertRaisesRegex(ur.Fail, "`what` is required"):
+            self.publish()
+
+    def test_marks_resolve_on_each_side_and_rects_are_flagged(self) -> None:
+        folder = self.make_capture()
+        capture = ur.read_json(folder / "capture.json")
+        for shot, x in zip(capture["shots"], (60, 70)):
+            ax = folder / shot["file"].replace(".png", ".ax.json")
+            ur.write_json(ax, {"data": {"screen": {"width": 100, "height": 50},
+                                        "entries": [{"uniqueId": "feed.icon", "frame": {"x": x, "y": 5, "width": 10, "height": 10}}]}})
+            shot["ax"] = str(ax.relative_to(folder))
+        ur.write_json(folder / "capture.json", capture)
+        notes = ur.skeleton(capture)
+        notes["cards"][0]["marks"] = [{"rect": [0, 0, 50, 40], "label": "圖片"}, {"id": "feed.icon"},
+                                      {"from": [0, "right"], "to": [1, "left"], "label": "離圖片"}]
+        ur.write_json(folder / "notes.json", notes)
+        self.publish()
+        card = ur.read_json(ur.sub("runs") / "r1" / "manifest.json")["cards"][0]
+        self.assertEqual(card["after"]["pt"], [100.0, 50.0])
+        box, icon, gap = card["after"]["marks"]
+        self.assertEqual((box["agent"], box["label"]), (True, "圖片"))
+        self.assertEqual((icon["x"], icon["agent"], icon["label"]), (70, False, "feed.icon"))
+        self.assertEqual((gap["axis"], gap["pt"], gap["at"], gap["agent"]), ("x", 20, 10, True))
+        self.assertEqual(card["before"]["marks"][2]["pt"], 10)
+
+    def test_mark_on_neither_side_is_rejected(self) -> None:
+        folder = self.make_capture()
+        notes = ur.read_json(folder / "notes.json")
+        notes["cards"][0]["marks"] = [{"id": "gone"}]
+        ur.write_json(folder / "notes.json", notes)
+        with self.assertRaisesRegex(ur.Fail, "mark gone is on neither side"):
             self.publish()
 
     def test_tampered_shot_is_rejected(self) -> None:

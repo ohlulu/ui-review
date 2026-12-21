@@ -360,7 +360,7 @@ def skeleton(capture: dict) -> dict:
     return {
         "title": capture["title"], "judge": "", "checks": [],
         "cards": [{"id": f"C{i:02d}", "name": name, "label": labels[name], "what": "", "look": [],
-                   "question": "", "roi": []} for i, name in enumerate(card_names(capture), 1)],
+                   "question": "", "roi": [], "marks": []} for i, name in enumerate(card_names(capture), 1)],
     }
 
 
@@ -628,8 +628,49 @@ def card_video(card_id: str, name: str, capture: dict, folder: Path, staging: Pa
 # ---------- publish ----------
 
 NOTE_RUN_KEYS = {"title", "judge", "checks", "cards"}
-NOTE_CARD_KEYS = {"id", "name", "label", "what", "look", "question", "roi"}
+NOTE_CARD_KEYS = {"id", "name", "label", "what", "look", "question", "roi", "marks"}
 ROI_KEYS = {"id", "nth", "rect", "label"}
+GAP_KEYS = {"from", "to", "label"}
+EDGES = {"left": "x", "right": "x", "top": "y", "bottom": "y"}
+MAX_MARKS = 8
+MARK_LABEL_MAX = 40
+
+
+def box_errors(where: str, box: Any) -> list[str]:
+    """Shape of a region named by accessibility id or rect: an roi, or a box mark."""
+    if not isinstance(box, dict) or set(box) - ROI_KEYS or not (("id" in box) ^ ("rect" in box)):
+        return [f"{where} needs exactly one of id / rect (keys {sorted(ROI_KEYS)})"]
+    if "rect" in box and (not isinstance(box["rect"], list) or len(box["rect"]) != 4
+                          or not all(isinstance(v, (int, float)) for v in box["rect"])):
+        return [f"{where}: rect is [x, y, w, h] in points"]
+    nth = box.get("nth", 0)
+    if ("id" in box and not isinstance(box["id"], str)) or type(nth) is not int or nth < 0:
+        return [f"{where}: id is a string and nth a non-negative integer"]
+    return []
+
+
+def marks_errors(where: str, marks: Any) -> list[str]:
+    if not isinstance(marks, list) or len(marks) > MAX_MARKS:
+        return [f"{where}: `marks` is a list of at most {MAX_MARKS} marks"]
+    errors, boxes = [], set()
+    for index, mark in enumerate(marks):
+        at = f"{where}: marks[{index}]"
+        if isinstance(mark, dict) and not (isinstance(mark.get("label", ""), str) and len(mark.get("label", "")) <= MARK_LABEL_MAX):
+            errors.append(f"{at}: label is a string of at most {MARK_LABEL_MAX} characters")
+        if not (isinstance(mark, dict) and ("from" in mark or "to" in mark)):
+            errors += box_errors(at, mark)
+            boxes.add(index)
+            continue
+        ends = [mark.get("from"), mark.get("to")]
+        if set(mark) - GAP_KEYS or not all(isinstance(e, list) and len(e) == 2 and type(e[0]) is int and e[1] in EDGES
+                                           for e in ends):
+            errors.append(f"{at}: a gap is {{\"from\": [box, edge], \"to\": [box, edge], \"label\"}}, "
+                          f"edge one of {sorted(EDGES)}")
+        elif not all(e[0] in boxes for e in ends):
+            errors.append(f"{at}: from / to must name a box listed earlier in `marks`, by its index")
+        elif EDGES[ends[0][1]] != EDGES[ends[1][1]]:
+            errors.append(f"{at}: measure left/right edges against each other, or top/bottom ones")
+    return errors
 
 
 def validate_notes(notes: dict, capture: dict, statuses: dict[str, str]) -> list[str]:
@@ -660,10 +701,8 @@ def validate_notes(notes: dict, capture: dict, statuses: dict[str, str]) -> list
         if not isinstance(look, list) or len(look) > 3 or not all(isinstance(item, str) for item in look):
             errors.append(f"{where}: `look` is a list of at most 3 strings")
         for roi in card.get("roi", []):
-            if not isinstance(roi, dict) or set(roi) - ROI_KEYS or not (("id" in roi) ^ ("rect" in roi)):
-                errors.append(f"{where}: roi needs exactly one of id / rect (keys {sorted(ROI_KEYS)})")
-            elif "rect" in roi and (len(roi["rect"]) != 4 or not all(isinstance(v, (int, float)) for v in roi["rect"])):
-                errors.append(f"{where}: rect is [x, y, w, h] in points")
+            errors += box_errors(f"{where}: roi", roi)
+        errors += marks_errors(where, card.get("marks", []))
     return errors
 
 
@@ -673,6 +712,48 @@ def ax_frame(ax: dict, uid: str, nth: int) -> Optional[tuple[float, float, float
         return None
     f = entries[nth]["frame"]
     return f["x"], f["y"], f["width"], f["height"]
+
+
+def gap_mark(mark: dict, a: tuple, b: tuple) -> dict:
+    """A measurement from one edge of box a to the same-axis edge of box b, drawn across where the boxes overlap."""
+    axis = EDGES[mark["from"][1]]
+    edge = {"left": lambda f: f[0], "right": lambda f: f[0] + f[2], "top": lambda f: f[1], "bottom": lambda f: f[1] + f[3]}
+    start, end = edge[mark["from"][1]](a), edge[mark["to"][1]](b)
+    cross = 1 if axis == "x" else 0
+    spans = [(f[cross], f[cross] + f[cross + 2]) for f in (a, b)]
+    low, high = max(s[0] for s in spans), min(s[1] for s in spans)
+    if low > high:
+        low, high = min(spans, key=lambda s: s[1] - s[0])
+    return {"kind": "gap", "axis": axis, "from": round(start, 1), "to": round(end, 1), "at": round((low + high) / 2, 1),
+            "pt": round(abs(end - start), 1), "label": mark.get("label", "")}
+
+
+def resolve_marks(card_id: str, marks: list[dict], axes: dict) -> dict[str, list[dict]]:
+    """Per side, the marks in points: id boxes from that side's accessibility tree, rect boxes as the agent gave them.
+    `agent` flags a mark whose position rests on a rect, so the shell can draw it apart from measured ones."""
+    frames: dict[str, dict[int, tuple]] = {side: {} for side in axes}
+    for index, mark in enumerate(marks):
+        if "from" in mark:
+            continue
+        for side, (_, ax, _, _) in axes.items():
+            frame = tuple(mark["rect"]) if "rect" in mark else ax_frame(ax, mark["id"], mark.get("nth", 0))
+            if frame:
+                frames[side][index] = frame
+        if not any(index in found for found in frames.values()):
+            raise Fail(f"{card_id}: mark {mark.get('id')} is on neither side's accessibility tree")
+    resolved: dict[str, list[dict]] = {side: [] for side in axes}
+    for side, found in frames.items():
+        for index, mark in enumerate(marks):
+            if "from" in mark:
+                a, b = mark["from"][0], mark["to"][0]
+                if a in found and b in found:
+                    agent = "rect" in marks[a] or "rect" in marks[b]
+                    resolved[side].append({**gap_mark(mark, found[a], found[b]), "agent": agent})
+            elif index in found:
+                x, y, w, h = (round(v, 1) for v in found[index])
+                resolved[side].append({"kind": "box", "x": x, "y": y, "w": w, "h": h, "agent": "rect" in mark,
+                                       "label": mark.get("label") or mark.get("id", "")})
+    return resolved
 
 
 def union(rects: list[tuple[float, float, float, float]], pad: float, bound: tuple[float, float]) -> tuple[int, int, int, int]:
@@ -797,9 +878,13 @@ def cmd_publish(args: argparse.Namespace) -> None:
             target = f"{card['id']}-{side}.webp"
             magick(str(src), "-resize", "1400x>", "-quality", "80", str(staging / target))
             w, h = image_size(src)
-            entry[side] = {"img": target, "w": w, "h": h, "at": shot["time"]}
+            ax = read_json(folder / shot["ax"], {}) if shot.get("ax") else {}
+            scale = point_scale(w, ax)
+            entry[side] = {"img": target, "w": w, "h": h, "pt": [round(w / scale, 1), round(h / scale, 1)], "at": shot["time"]}
             entry["stable"] = entry["stable"] and shot["stable"]
-            axes[side] = (src, read_json(folder / shot["ax"], {}) if shot.get("ax") else {}, w, h)
+            axes[side] = (src, ax, w, h)
+        for side, marks in resolve_marks(card["id"], card.get("marks", []), axes).items():
+            entry[side]["marks"] = marks
         for index, roi in enumerate(card.get("roi", []), 1):
             rects, scale, bound = [], None, None
             for side, (src, ax, w, h) in axes.items():

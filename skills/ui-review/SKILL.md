@@ -57,6 +57,9 @@ Either replay a recipe on the current build only — `uireview capture … --no-
    - per card `what`: compare — the concrete change ("price column ends at 907 pt, badge starts at 919 pt"); screens — what state this is and what decides whether it is right. Required on every card except `UNCHANGED`.
    - per card `look` (≤ 3 places) and an optional `question`.
    - per card `roi`: leave it `[]`; the full screenshot plus `what` and `look` is what the owner judges from. Add a region only when the change is too small to see in the full screenshot at phone width — a shift under about 10 pt, a hairline, a single glyph or icon: `{"id": "<accessibility id>", "label": "…"}` for a 1:1 crop, `{"rect": [x, y, w, h]}` in points only when the element has no id.
+   - per card `marks`: leave it `[]` unless `what` hinges on a bound or a spacing the owner would otherwise hunt for in the screenshot — a container's frame, where an image actually draws, how far a badge sits from an edge. The site draws them over the untouched screenshot and the owner can hide them. At most 8 per card, `label` ≤ 40 characters.
+     - box: `{"id": "<accessibility id>", "label": "外框"}`. The tool reads the frame from each side's accessibility tree and draws it solid, so it is measured, not claimed. Use `{"rect": [x, y, w, h], "label": "…"}` in points only for an element with no id (id-less frames are listed in the shot's `.ax.json`); it is drawn dashed as agent-placed.
+     - gap: `{"from": [0, "right"], "to": [1, "left"], "label": "圖示離圖片右緣"}` — indexes of boxes listed earlier, edges `left`/`right` or `top`/`bottom`. The tool measures each side and appends the distance ("… 56 pt"), so keep numbers out of the label.
 2. **`uireview publish rN`** prints the URL. Reply with the URL and the `judge` line; point at a card as `<url>/#rN/C02`, never at a screenshot file. If it exits 1 because the site is unreachable, run `uireview doctor` and fix that before handing out the link.
 3. **When the owner says "rN 看完":** `uireview verdict rN`. Act on every ❌ note and answer every ❓. A rework is a fresh run with `--round-of rN` (on `capture` or `start`); the old run then counts as decided.
 
@@ -87,7 +90,7 @@ uireview shot menu-open --label "Menu open"    # same slug: the clip belongs to 
 - `MOTION` means identical end states on a recorded card; it still needs `what` and a verdict.
 - `SCREEN` is every card of a screens run; it needs `what` and a verdict.
 - `capture` noting "same build (A/A)" means base and current build are identical — every card should be `UNCHANGED`.
-- `publish` refuses edited screenshots or clips, unknown keys, and missing `what`. Fix the notes or re-run the capture; never edit files under `shots/` or `clips/`.
+- `publish` refuses edited screenshots or clips, unknown keys, malformed marks, and missing `what`. Fix the notes or re-run the capture; never edit files under `shots/` or `clips/` — to explain a screenshot, add `marks`.
 
 ## Quick reference
 

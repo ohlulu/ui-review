@@ -6,7 +6,7 @@ Read `README.md` for usage and `docs/plan.md` (Chinese) for the design and why e
 
 - `uireview` stays one stdlib-only Python file: `install` symlinks it into `~/.local/bin`, and the LaunchAgent runs it with whatever `python3` is on `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`. Keep it runnable on Python 3.9.
 - `web/` is a fixed, no-build shell. Agents using the tool never write HTML; new presentation goes into `web/app.js` driven by manifest fields.
-- A manifest format change bumps `SCHEMA` in `uireview` and `web/app.js` together. No compatibility layer: old runs show "unsupported" and age out under retention.
+- A manifest change the current shell cannot render correctly bumps `SCHEMA` in `uireview` and `web/app.js` together. No compatibility layer: old runs show "unsupported" and age out under retention. An optional field whose absence the shell already renders correctly (as with `marks`) needs no bump.
 - The agent-facing contract is `notes.json` text plus card ids. Never let notes reference file paths, and never let anything but `uireview shot` produce a screenshot that `publish` accepts.
 - Deletes go through `trash`, never `rm` / `shutil.rmtree` on state outside a staging dir the tool just created.
 - The server binds `127.0.0.1` only and is exposed through `tailscale serve`. Never Funnel, never `0.0.0.0`.
